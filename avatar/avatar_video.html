@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>أفاتار ذاكرة مصر (فيديو)</title>
+<style>
+/*
+  أفاتار «الأسطى» (نسخة الفيديو) — بيشغّل فيديوهات قصيرة من مجلد video/ مستقل (HTML+CSS+JS)، من غير مكتبات خارجية.
+  الألوان كلها في المتغيرات اللي تحت (:root) لو حابب تظبطها على ألوان الموقع.
+*/
+:root{
+  --fg:#0F2236; --muted:#4F6579; --accent:#1D4F9F; --on-accent:#fff; --line:#C8D8DD; --surface:#F9FCFC;
+  --stage-top:#D3E7E8; --stage-bottom:#B4D2D6; --pat:#7FA9B1; --glow:#F2B04F;
+  --font:"Cairo","Segoe UI",Tahoma,system-ui,sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root{--fg:#E7EFF6; --muted:#9FB4C7; --accent:#86B5FF; --on-accent:#08182B; --line:#26425C; --surface:#122234;
+        --stage-top:#15354A; --stage-bottom:#0D2234; --pat:#2D5A78; --glow:#E9A23F; color-scheme:dark}
+}
+*{box-sizing:border-box}
+html,body{margin:0; background:transparent; color:var(--fg); font-family:var(--font)}
+body{display:flex; flex-direction:column; align-items:center; gap:10px; padding:8px}
+.stage{width:100%; max-width:340px; aspect-ratio:540/600; border-radius:170px 170px 12px 12px; overflow:hidden; border:1px solid var(--line); background:var(--stage-bottom)}
+.stage{position:relative}
+.stage video{position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0; transition:opacity .35s ease}
+.stage video.on{opacity:1}
+.pat{fill:none; stroke:var(--pat); stroke-width:1.2}
+.bar{display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:10px; width:100%; max-width:340px}
+.status{display:flex; align-items:center; gap:8px; font-size:.92rem; font-weight:600}
+.dot{width:10px; height:10px; border-radius:50%; background:var(--muted)}
+.speaking .dot{background:var(--accent); animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(1.45); opacity:.55}}
+@media (prefers-reduced-motion:reduce){.speaking .dot{animation:none}}
+button{font:inherit; font-weight:600; min-height:40px; padding:6px 18px; border-radius:10px; border:1px solid var(--accent); background:var(--accent); color:var(--on-accent); cursor:pointer}
+button.ghost{background:transparent; color:var(--fg); border-color:var(--line)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+.ask{display:flex; gap:8px; width:100%; max-width:340px}
+.ask input{flex:1; min-width:0; font:inherit; padding:8px 12px; border-radius:10px; border:1px solid var(--line); background:var(--surface); color:var(--fg)}
+.msg{width:100%; max-width:340px; font-size:.9rem; color:var(--muted); text-align:center; margin:0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="stage" role="img" aria-label="الأسطى، صنايعي مصري بيتكلم">
+<video id="vIdle" class="on" muted playsinline loop preload="auto" aria-hidden="true"></video>
+<video id="vTalkA" muted playsinline preload="auto" aria-hidden="true"></video>
+<video id="vTalkB" muted playsinline preload="auto" aria-hidden="true"></video>
+</div>
+<div class="bar" id="bar">
+  <div class="status"><span class="dot"></span><span id="status">جاهز</span></div>
+  <button id="play" type="button" hidden>اسمع الرد · Tap to hear</button>
+  <button id="stop" class="ghost" type="button" hidden>وقّف مؤقتًا · Pause</button>
+  <button id="replay" class="ghost" type="button" hidden>من الأول · Replay</button>
+</div>
+<form class="ask" id="ask" hidden>
+  <input id="q" type="text" maxlength="500" placeholder="اسأل الأسطى... Ask me anything" aria-label="السؤال">
+  <button type="submit">اسأل</button>
+</form>
+<p class="msg" id="msg" hidden></p>
+
+<script>
+/* ============================================================
+   طريقة الاستخدام (للي هيربط الأفاتار بالموقع)
+   ------------------------------------------------------------
+   1) تضمين كـ iframe:  <iframe src="avatar.html?api=https://سيرفر-الشات-بوت" allow="autoplay" ...>
+        - لو حطيت ?api= هتظهر خانة سؤال جوه الأفاتار، وهو بيكلّم POST /chat و POST /tts بنفسه.
+   2) أو كلّم الأفاتار من صفحتك (من غير ?api=):
+        iframe.contentWindow.postMessage({type:"zakera-avatar:speak", audioUrl:"https://.../x.mp3", text:"..."}, "*")
+        أو  {type:"zakera-avatar:speak", audioBase64:"...", mime:"audio/mpeg", text:"..."}
+        وللإيقاف:  {type:"zakera-avatar:stop"}
+   3) داخل Streamlit: الملف بيتحمّل من avatar_component.py (محتاجش تعمل حاجة).
+   ============================================================ */
+var CFG = /*__CONFIG__*/ null;
+
+(function(){
+'use strict';
+var $=function(s){return document.querySelector(s)};
+var RM=!!(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+var params=new URLSearchParams(location.search);
+var API=(CFG&&CFG.api)||params.get('api')||'';
+
+/* ---------- شكل الفم ---------- */
+var VIS={rest:{w:21,o:0,s:1.5},sp:{w:21,o:1.5,s:1},a:{w:24,o:19,s:0},e:{w:29,o:7,s:2.2},o:{w:12,o:13,s:-1},m:{w:20,o:0,s:.3},f:{w:23,o:3,s:0},c:{w:22,o:6,s:.5},s:{w:27,o:3.5,s:1.4}};
+var MAP={};
+function set(ch,v){for(var i=0;i<ch.length;i++)MAP[ch[i]]=v;}
+set('اأإآعةهحء','a');set('ىيئ','e');set('وؤ','o');set('بمپ','m');set('ف','f');set('سشصزثذظ','s');set('تدطضنلرجكقخغ','c');
+set('a','a');set('ei','e');set('ou','o');set('bmp','m');set('fv','f');set('szx','s');set('cdghjklnqrtwy','c');set('0123456789','c');
+
+/* ---------- الحالة ---------- */
+var S={paused:false,kind:'',last:null,mode:'idle',audio:null,ctx:null,an:null,buf:null,fbuf:null,items:[],cum:[],total:1,cw:0,idx:0,t0:0,dur:0,uid:0};
+var cur={w:21,o:0,s:1.5};
+var VID={idle:'video/idle.mp4',talk:['video/talk1.mp4','video/talk2.mp4']};
+if(CFG&&CFG.videos)VID=CFG.videos;
+function blobOf(u){
+  if(String(u).indexOf('data:')!==0)return u;
+  try{var p=u.split(','),bin=atob(p[1]),a=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return URL.createObjectURL(new Blob([a],{type:'video/mp4'}));}catch(e){return u;}
+}
+var vI=$('#vIdle'),vA=$('#vTalkA'),vB=$('#vTalkB');
+[vI,vA,vB].forEach(function(v){v.muted=true;v.defaultMuted=true;v.playsInline=true;});
+vI.src=blobOf(VID.idle);vA.src=blobOf(VID.talk[0]);vB.src=blobOf(VID.talk[1]);
+vI.loop=true;var pI=vI.play();if(pI&&pI.catch)pI.catch(function(){});
+var talkClips=[vA,vB],ti=0,talking=false,curTalk=null;
+function showOnly(el){[vI,vA,vB].forEach(function(v){v.classList.toggle('on',v===el);});}
+function nextTalk(){var n=talkClips[ti%2];ti++;try{n.currentTime=0;}catch(e){}var p=n.play();if(p&&p.catch)p.catch(function(){});return n;}
+function startTalk(){talking=true;curTalk=nextTalk();showOnly(curTalk);}
+function stopTalk(){talking=false;var old=curTalk;showOnly(vI);var p=vI.play();if(p&&p.catch)p.catch(function(){});setTimeout(function(){if(!talking&&old)old.pause();},450);}
+talkClips.forEach(function(v){v.addEventListener('ended',function(){
+  if(talking&&v===curTalk){var n=nextTalk();curTalk=n;showOnly(n);setTimeout(function(){v.pause();},450);}
+});});
+function f(n){return n.toFixed(2);}
+
+function setStatus(txt,speaking){$('#status').textContent=txt;$('#bar').classList.toggle('speaking',!!speaking);}
+function note(t){var m=$('#msg');m.textContent=t||'';m.hidden=!t;}
+function ui(){
+  var act=(S.mode==='audio'||S.mode==='text'||S.mode==='paused');
+  $('#stop').hidden=!act;$('#stop').textContent=S.paused?'كمّل · Resume':'وقّف مؤقتًا · Pause';
+  $('#replay').hidden=!(S.last&&S.mode==='idle'&&$('#play').hidden);
+}
+
+/* ---------- تشغيل صوت جاهز (mp3) مع تحريك الشفايف من علو الصوت ---------- */
+function stopAll(){
+  S.uid++;
+  if(S.audio){try{S.audio.pause();}catch(e){} S.audio=null;}stopHostAudio();
+  try{if('speechSynthesis' in window)window.speechSynthesis.cancel();}catch(e){}
+  S.mode='idle';S.paused=false;$('#play').hidden=true;setStatus('جاهز',false);ui();
+}
+function mimeGuess(m){return m||'audio/mpeg';}
+/* لو الأفاتار جوه Streamlit (نفس الدومين)، بنشغّل الصوت من الصفحة الأم، لأن المتصفح بيسمح لها بالتشغيل التلقائي بعد ما المستخدم يكتب سؤاله */
+var HOST=(function(){try{if(window.parent&&window.parent!==window&&window.parent.document)return window.parent;}catch(e){}return window;})();
+function stopHostAudio(){try{if(HOST.__zakeraAudio){HOST.__zakeraAudio.pause();HOST.__zakeraAudio=null;}}catch(e){}}
+window.addEventListener('pagehide',function(){try{if(S.audio)S.audio.pause();}catch(e){}stopHostAudio();});
+function speakAudio(src,text){
+  stopAll();
+  var id=S.uid;
+  S.last={src:src,text:text};
+  stopHostAudio();
+  var a=new HOST.Audio();HOST.__zakeraAudio=a;
+  if(/^https?:/i.test(src)) a.crossOrigin='anonymous';
+  a.src=src;a.preload='auto';
+  S.audio=a;
+  try{
+    var AC=HOST.AudioContext||HOST.webkitAudioContext||window.AudioContext||window.webkitAudioContext;
+    if(AC){
+      if(!S.ctx)S.ctx=new AC();
+      var srcNode=S.ctx.createMediaElementSource(a);
+      S.an=S.ctx.createAnalyser();S.an.fftSize=1024;S.an.smoothingTimeConstant=.55;
+      srcNode.connect(S.an);S.an.connect(S.ctx.destination);
+      S.buf=new Uint8Array(S.an.fftSize);S.fbuf=new Uint8Array(S.an.frequencyBinCount);
+    }
+  }catch(e){S.an=null;}
+  a.onended=function(){if(id!==S.uid)return;S.mode='idle';S.audio=null;setStatus('جاهز',false);ui();};
+  a.onerror=function(){if(id!==S.uid)return;S.audio=null;note('الصوت مش متاح دلوقتي.');
+    if(text)speakText(text);else{S.mode='idle';setStatus('جاهز',false);ui();}};
+  function go(){
+    var p;
+    try{ if(S.ctx&&S.ctx.state==='suspended')S.ctx.resume(); p=a.play(); }catch(e){p=Promise.reject(e);}
+    if(p&&p.then)p.then(function(){if(id!==S.uid)return;S.mode='audio';$('#play').hidden=true;setStatus('بيحكي...',true);ui();})
+      .catch(function(){ if(id!==S.uid)return; S.mode='idle';setStatus('الرد جاهز',false);
+        var b=$('#play');b.hidden=false;b.onclick=function(){b.hidden=true;go();}; });
+  }
+  go();
+}
+
+/* ---------- لو مفيش صوت: نطق المتصفح (لو متاح) + حركة شفايف من النص ---------- */
+function build(text){
+  var items=[],acc=0,cum=[];
+  for(var i=0;i<text.length;i++){
+    var ch=text[i];
+    if('.!؟?…\n'.indexOf(ch)>-1){items.push({v:'rest',wt:2.4});}
+    else if('،,:;؛'.indexOf(ch)>-1){items.push({v:'rest',wt:1.3});}
+    else if(/\s/.test(ch)){items.push({v:'sp',wt:.5});}
+    else{var v=MAP[ch.toLowerCase()];if(!v)continue;items.push({v:v,wt:('aeo'.indexOf(v)>-1?1.6:.9)});}
+  }
+  items.forEach(function(it){acc+=it.wt;cum.push(acc);});
+  S.items=items;S.cum=cum;S.total=acc||1;
+}
+function speakText(text){
+  text=(text||'').replace(/\[\s*\d+\s*\]/g,' ').trim().slice(0,600);
+  if(!text){return;}
+  stopAll();var id=S.uid;
+  build(text);S.cw=0;S.idx=0;
+  var isAr=(text.match(/[؀-ۿ]/g)||[]).length>=(text.match(/[A-Za-z]/g)||[]).length;
+  S.dur=Math.max(1.5,text.length/13);
+  S.mode='text';setStatus('بيحكي (من غير صوت مسجّل)...',true);ui();
+  try{
+    if('speechSynthesis' in window){
+      var vs=window.speechSynthesis.getVoices()||[];
+      var FEM=/female|hoda|salma|zariyah|laila|fatima|zira|hazel|susan|samantha|aria|jenny|emma|sara|amira|nora|noura/i;
+      var MALE=/male|hamed|shakir|naayf|maged|majed|tarik|bassel|ahmed|omar|youssef|david|mark|guy|ryan|daniel|george|james|alex/i;
+      var cand=vs.filter(function(x){return new RegExp('^'+(isAr?'ar':'en'),'i').test(x.lang)&&!FEM.test(x.name);});
+      var v=cand.filter(function(x){return MALE.test(x.name);})[0]||null;  /* صوت راجل بس. لو مفيش: حركة شفايف من غير صوت */
+      if(v){
+        var u=new SpeechSynthesisUtterance(text);u.voice=v;u.lang=v.lang;u.pitch=.88;
+        u.onend=function(){if(id===S.uid){S.mode='idle';setStatus('جاهز',false);ui();}};
+        u.onerror=function(){};
+        window.speechSynthesis.speak(u);return;
+      }
+    }
+  }catch(e){}
+  setTimeout(function(){if(id===S.uid&&S.mode==='text'){S.mode='idle';setStatus('جاهز',false);ui();}},S.dur*1000);
+}
+
+/* ---------- الحلقة ---------- */
+var last=performance.now(),blink={next:1.8,on:false,t0:0},gaze={x:0,y:0,tx:0,ty:0,next:2},sw=0,kick=0,lastLvl=0,sm=0;
+function frame(now){
+  var dt=Math.min(.05,(now-last)/1000);last=now;var t=now/1000,tgt=VIS.rest,speaking=false;
+
+  if(S.mode==='audio'&&S.an){
+    speaking=true;
+    S.an.getByteTimeDomainData(S.buf);S.an.getByteFrequencyData(S.fbuf);
+    var sum=0;for(var i=0;i<S.buf.length;i++){var x=(S.buf[i]-128)/128;sum+=x*x;}
+    var rms=Math.sqrt(sum/S.buf.length);
+    var bw=(S.ctx.sampleRate/2)/S.fbuf.length,lo=0,hi=0;
+    for(var k=0;k<S.fbuf.length;k++){var fr=k*bw;if(fr>=150&&fr<900)lo+=S.fbuf[k];else if(fr>=2500&&fr<6500)hi+=S.fbuf[k];}
+    var ratio=hi/(lo+hi+1);
+    var open=Math.max(0,Math.min(1,(rms-.015)*7.5));if(rms>.018)S.lastVoice=now;
+    sm+=(open-sm)*Math.min(1,dt*22);
+    if(sm>.08){
+      var o=1+sm*18;
+      var w=ratio>.42?(24+ratio*10):(20-(.42-ratio)*18*sm);
+      tgt={w:Math.max(12,Math.min(30,w)),o:o,s:ratio>.42?2:(sm>.5?0:.6)};
+    }
+    if(sm-lastLvl>.25)kick=1;lastLvl=sm;
+  }else if(S.mode==='audio'){          /* مفيش analyser (CORS مثلاً): حركة عامة طول ما الصوت شغال */
+    speaking=true;
+    var p=.5+.5*Math.sin(t*13)*Math.sin(t*5.3+1);
+    tgt={w:21+p*5,o:2+p*12,s:.5};
+  }else if(S.mode==='text'){
+    speaking=true;S.cw+=dt*(S.total/S.dur);
+    if(S.cw>=S.total){S.mode='idle';setStatus('جاهز',false);ui();}
+    else{while(S.idx<S.items.length-1&&S.cum[S.idx]<=S.cw)S.idx++;tgt=VIS[S.items[S.idx].v]||VIS.rest;}
+  }
+  /* الفيديو: بيتكلم طول ما الصوت شغال، وبيهدى في الوقفات بين الجمل وفي الإيقاف المؤقت */
+  var want=(S.mode==='audio'||S.mode==='text');
+  if(S.mode==='audio'&&S.an&&S.audio&&S.audio.currentTime>.5&&now-(S.lastVoice||0)>900)want=false;
+  if(want&&!talking)startTalk();else if(!want&&talking)stopTalk();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- ربط الأفاتار بالشات بوت (لما يتحط ?api=) ---------- */
+function b64url(b64,mime){return 'data:'+mimeGuess(mime)+';base64,'+b64;}
+async function askBot(q){
+  setStatus('بيفكّر...',false);note('');stopAll();
+  try{
+    var r=await fetch(API.replace(/\/$/,'')+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,session_id:'avatar'})});
+    if(!r.ok)throw new Error('chat '+r.status);
+    var d=await r.json();var ans=d.answer||'';
+    note(ans.replace(/\[\s*\d+\s*\]/g,'').slice(0,240)+(ans.length>240?'…':''));
+    try{
+      var t=await fetch(API.replace(/\/$/,'')+'/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:ans})});
+      if(!t.ok)throw new Error('tts '+t.status);
+      var blob=await t.blob();speakAudio(URL.createObjectURL(blob),ans);
+    }catch(e){speakText(ans);}
+  }catch(e){setStatus('جاهز',false);note('مقدرتش أوصل للشات بوت. اتأكد من عنوان السيرفر.');}
+}
+
+/* ---------- تشغيل ---------- */
+window.ZakeraAvatar={speakAudio:speakAudio,speakText:speakText,stop:stopAll,pause:function(){if(!S.paused)pauseToggle();},resume:function(){if(S.paused)pauseToggle();},state:function(){return {mode:S.mode,paused:S.paused,time:S.audio?S.audio.currentTime:null};}};
+window.addEventListener('message',function(ev){
+  var d=ev.data;if(!d||typeof d!=='object')return;
+  if(d.type==='zakera-avatar:stop'){stopAll();return;}
+  if(d.type==='zakera-avatar:speak'){
+    if(d.audioBase64)speakAudio(b64url(d.audioBase64,d.mime),d.text);
+    else if(d.audioUrl)speakAudio(d.audioUrl,d.text);
+    else if(d.text)speakText(d.text);
+  }
+});
+function pauseToggle(){
+  if(!S.paused){
+    if(S.mode==='audio'&&S.audio){try{S.audio.pause();}catch(e){}S.kind='audio';}
+    else if(S.mode==='text'){try{if('speechSynthesis' in window)window.speechSynthesis.pause();}catch(e){}S.kind='text';}
+    else return;
+    S.paused=true;S.mode='paused';setStatus('واقف مؤقتًا',false);ui();
+  }else{
+    S.paused=false;
+    if(S.kind==='audio'&&S.audio){
+      try{if(S.ctx&&S.ctx.state==='suspended')S.ctx.resume();}catch(e){}
+      var p=S.audio.play();S.mode='audio';setStatus('بيحكي...',true);ui();
+      if(p&&p.catch)p.catch(function(){S.mode='paused';S.paused=true;setStatus('واقف مؤقتًا',false);ui();});
+    }else{
+      try{if('speechSynthesis' in window)window.speechSynthesis.resume();}catch(e){}
+      S.mode='text';setStatus('بيحكي...',true);ui();
+    }
+  }
+}
+$('#stop').addEventListener('click',pauseToggle);
+$('#replay').addEventListener('click',function(){if(S.last)speakAudio(S.last.src,S.last.text);});
+if(API){
+  $('#ask').hidden=false;
+  $('#ask').addEventListener('submit',function(e){e.preventDefault();var q=$('#q').value.trim();if(q){askBot(q);}});
+}
+requestAnimationFrame(frame);
+if(CFG&&CFG.audio_b64){speakAudio(b64url(CFG.audio_b64,CFG.mime),CFG.text||'');}
+else if(CFG&&CFG.text){speakText(CFG.text);}
+})();
+</script>
+</body>
+</html>

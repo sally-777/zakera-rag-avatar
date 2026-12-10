@@ -1,0 +1,9 @@
+openpyxl>=3.1
+numpy>=1.26
+scikit-learn>=1.4
+requests>=2.31
+fastapi>=0.110
+uvicorn>=0.29
+streamlit>=1.36
+edge-tts>=6.1.12
+gTTS>=2.5

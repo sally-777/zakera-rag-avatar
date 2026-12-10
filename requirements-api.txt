@@ -1,0 +1,8 @@
+# للسيرفر (API + الأفاتار) من غير Streamlit
+openpyxl
+numpy
+scikit-learn
+requests
+fastapi
+uvicorn
+edge-tts>=6.1.12
