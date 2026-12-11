@@ -46,9 +46,18 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # 3. تحميل محرك الـ RAG مرة واحدة مع التخزين المؤقت
-@st.cache_resource
+@st.cache_resource(show_spinner="جاري تجهيز قاعدة المعرفة (أول مرة بس، دقيقة تقريبًا)...")
 def load_rag_engine():
-    return RagEngine()
+    import config
+    eng = RagEngine()
+    if not eng.ready:            # على Streamlit Cloud مجلد index/ مش بيترفع، فبنبنيه من ملف الإكسيل
+        if not config.DATA_FILE.exists():
+            st.error(f"ملف الداتا مش موجود: {config.DATA_FILE}. لازم يتحط في المشروع على GitHub (مجلد data).")
+            st.stop()
+        import ingest
+        ingest.run()
+        eng = RagEngine()
+    return eng
 
 engine = load_rag_engine()
 
